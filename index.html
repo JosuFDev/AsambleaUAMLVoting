@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Votación Oficial - Asamblea Estudiantil UAM Lerma</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link rel="stylesheet" href="styles.css" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+</head>
+<body class="min-h-screen flex flex-col justify-between selection:bg-red-800 selection:text-white">
+
+  <script>
+    // =========================================================================
+    // CONFIGURACIÓN: REEMPLAZA ESTOS 3 VALORES CON TUS LLAVES REALES
+    // =========================================================================
+    const SUPABASE_URL = 'https://pwnjnrdkdmyxghkqpbym.supabase.co';
+    const SUPABASE_ANON_KEY = 'sb_publishable_ZhV3B4U1-K6OtP0l1Cw64w_Vx3NfMMy';
+    const TURNSTILE_SITE_KEY = '0x4AAAAAAGU353fbfVLKF3qq';
+    // =========================================================================
+
+    const db = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    const isAdminRoute = new URLSearchParams(window.location.search).get('admin') === '1';
+  </script>
+
+  <!-- Encabezado estilo cartel impreso -->
+  <header class="fanzine-header sticky top-0 z-10 px-4 py-4">
+    <div class="max-w-3xl mx-auto flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <!-- Estrella punk SVG -->
+        <svg class="w-8 h-8 text-red-600 shrink-0" viewBox="0 0 24 24" fill="currentColor">
+          <path d="M12 0L14.5 9.5L24 12L14.5 14.5L12 24L9.5 14.5L0 12L9.5 9.5L12 0Z"/>
+        </svg>
+        <div>
+          <h1 class="title-poster text-2xl sm:text-3xl text-[#f6f1e6]">Asamblea Estudiantil UAM Lerma</h1>
+          <p class="text-[11px] uppercase tracking-[0.2em] text-[#e5c639]">Urna Secreta Verificada • Comunidad Unidad Lerma</p>
+        </div>
+      </div>
+
+      <div id="user-badge" class="hidden items-center gap-3">
+        <span id="user-email" class="text-xs bg-[#2a2825] text-[#f6f1e6] px-2.5 py-1 border border-[#f6f1e6]/30"></span>
+        <button onclick="logout()" class="text-xs uppercase font-bold text-[#e5c639] hover:underline">Salir [X]</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Contenedor Principal -->
+  <main class="max-w-xl w-full mx-auto px-4 py-10 flex-grow">
+
+    <!-- Alerta global -->
+    <div id="alert-box" class="hidden mb-8 p-4 text-xs font-bold border-2 border-[#181715] shadow-[4px_4px_0px_#181715]"></div>
+
+    <!-- VISTA 1: LOGIN CON CORREO INSTITUCIONAL Y OTP -->
+    <section id="auth-section" class="collage-card p-6 sm:p-8">
+      <div class="flex justify-between items-start mb-3">
+        <span class="stamp-badge text-xs">Acceso Alumnado</span>
+        <span class="handwritten-note text-red-800">1 alumno = 1 voto →</span>
+      </div>
+
+      <h2 class="title-poster text-3xl sm:text-4xl mb-2">Identificación Oficial</h2>
+      <p class="text-xs sm:text-sm text-[#2a2825] mb-6 leading-relaxed">
+        Ingresa tu correo institucional <span class="marker-highlight">@correo.ler.uam.mx</span> para recibir tu código único de acceso a la urna.
+      </p>
+
+      <!-- Paso 1: Solicitar código -->
+      <form id="email-form" onsubmit="sendOtp(event)" class="space-y-5">
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider mb-1.5">Correo Institucional:</label>
+          <input
+            type="email"
+            id="email-input"
+            required
+            placeholder="matricula@correo.ler.uam.mx"
+            class="typewriter-input w-full px-4 py-3 text-sm"
+          />
+        </div>
+
+        <!-- Widget Cloudflare Turnstile -->
+        <div class="flex justify-center py-1">
+          <div id="turnstile-container"></div>
+        </div>
+
+        <button type="submit" id="send-otp-btn" class="btn-ink w-full py-3.5 px-4">
+          Enviar código de verificación
+        </button>
+      </form>
+
+      <!-- Paso 2: Verificar código de 8 dígitos -->
+      <form id="otp-form" onsubmit="verifyOtp(event)" class="hidden space-y-5 mt-4">
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider mb-1.5">Código de 8 dígitos enviado a tu correo:</label>
+          <input
+            type="text"
+            id="otp-input"
+            inputmode="numeric"
+            maxlength="8"
+            required
+            placeholder="00000000"
+            class="typewriter-input w-full px-4 py-3 text-center text-2xl tracking-[0.3em] font-bold"
+          />
+        </div>
+        <button type="submit" id="verify-otp-btn" class="btn-ink w-full py-3.5 px-4">
+          Verificar e ingresar a la urna
+        </button>
+        <button
+          type="button"
+          onclick="resetAuthForm()"
+          class="w-full text-xs underline text-[#2a2825] hover:text-red-800 py-1"
+        >
+          ← Cambiar correo o reenviar código
+        </button>
+      </form>
+    </section>
+
+    <!-- VISTA 2: BOLETA DE VOTACIÓN (ESTUDIANTES) -->
+    <section id="voting-section" class="hidden space-y-8">
+      <div class="flex items-center justify-between border-b-2 border-[#181715] pb-2">
+        <h2 class="title-poster text-3xl">Puntos en Votación</h2>
+        <button onclick="loadMotions()" class="text-xs font-bold uppercase px-3 py-1.5 bg-[#181715] text-[#f6f1e6] hover:bg-red-800 transition">
+          ↻ Actualizar
+        </button>
+      </div>
+      <div id="motions-list" class="space-y-8"></div>
+    </section>
+
+    <!-- VISTA 3: PANEL DE ADMINISTRACIÓN (?admin=1) -->
+    <section id="admin-section" class="hidden space-y-8">
+      <div class="collage-card p-6">
+        <div class="flex justify-between items-center mb-4">
+          <h2 class="title-poster text-2xl text-red-800">Mesa Directiva / Control</h2>
+          <span class="marker-highlight text-xs">MODO ADMIN</span>
+        </div>
+
+        <form onsubmit="createMotion(event)" class="space-y-4">
+          <div>
+            <label class="block text-xs font-bold uppercase mb-1">Título de la moción o punto a votar</label>
+            <input type="text" id="motion-title" required placeholder="Ej. Punto 3: Pliego petitorio..." class="typewriter-input w-full px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-bold uppercase mb-1">Descripción breve (opcional)</label>
+            <textarea id="motion-desc" rows="2" placeholder="Contexto o acuerdo a votar..." class="typewriter-input w-full px-3 py-2 text-sm"></textarea>
+          </div>
+          <div>
+            <label class="block text-xs font-bold uppercase mb-1">Opciones (separadas por coma)</label>
+            <input type="text" id="motion-options" required value="A favor, En contra, Abstención" class="typewriter-input w-full px-3 py-2 text-sm" />
+          </div>
+          <button type="submit" class="btn-ink w-full py-3">
+            + Abrir Nueva Votación
+          </button>
+        </form>
+      </div>
+
+      <div class="flex items-center justify-between border-b-2 border-[#181715] pb-2">
+        <h3 class="title-poster text-2xl">Conteo en Tiempo Real</h3>
+        <button onclick="loadAdminMotions()" class="text-xs font-bold uppercase px-3 py-1.5 bg-[#181715] text-[#f6f1e6] hover:bg-red-800">
+          ↻ Refrescar conteo
+        </button>
+      </div>
+      <div id="admin-motions-list" class="space-y-8"></div>
+    </section>
+
+  </main>
+
+  <!-- Pie de página estilo ticket / fanzine -->
+  <footer class="border-t-2 border-[#181715] py-6 px-4 text-center space-y-2 bg-[#e2dac8]">
+    <div class="barcode-strip"></div>
+    <p class="text-[11px] font-bold uppercase tracking-[0.2em]">Voto Secreto Disociado de Identidad • UAM Lerma</p>
+    <p class="handwritten-note text-base text-[#2a2825]">"La voz de la comunidad organizada"</p>
+  </footer>
+
+  <script>
+    let currentEmail = '';
+    let turnstileToken = '';
+    let turnstileWidgetId = null;
+
+    function showAlert(msg, type = 'error') {
+      const box = document.getElementById('alert-box');
+      box.className = `mb-8 p-4 text-xs font-bold border-2 border-[#181715] shadow-[4px_4px_0px_#181715] ${
+        type === 'error'
+          ? 'bg-[#9e1b1b] text-[#f6f1e6]'
+          : 'bg-[#e5c639] text-[#181715]'
+      }`;
+      box.textContent = msg;
+      box.classList.remove('hidden');
+    }
+
+    function hideAlert() {
+      document.getElementById('alert-box').classList.add('hidden');
+    }
+
+    function renderTurnstile() {
+      if (window.turnstile && turnstileWidgetId === null) {
+        turnstileWidgetId = turnstile.render('#turnstile-container', {
+          sitekey: TURNSTILE_SITE_KEY,
+          theme: 'light',
+          callback: (token) => { turnstileToken = token; },
+          'expired-callback': () => { turnstileToken = ''; }
+        });
+      }
+    }
+
+    window.onload = async () => {
+      setTimeout(renderTurnstile, 500);
+      const { data: { session } } = await db.auth.getSession();
+      if (session) {
+        handleAuthenticated(session.user);
+      }
+    };
+
+    async function sendOtp(e) {
+      e.preventDefault();
+      hideAlert();
+      const email = document.getElementById('email-input').value.trim().toLowerCase();
+
+      const studentRegex = /^[0-9]{10}@correo\.ler\.uam\.mx$/;
+
+      if (!isAdminRoute && !studentRegex.test(email)) {
+        showAlert('ACCESO DENEGADO: Ingresa tu correo institucional con matrícula numérica (ej. 2243033358@correo.ler.uam.mx). El personal académico no tiene acceso a esta urna.');
+        return;
+      }
+
+      if (!turnstileToken) {
+        showAlert('Completa la verificación anti-bots antes de continuar.');
+        return;
+      }
+
+      const btn = document.getElementById('send-otp-btn');
+      btn.disabled = true;
+      btn.textContent = 'Enviando código...';
+
+      const { error } = await db.auth.signInWithOtp({
+        email,
+        options: {
+          captchaToken: turnstileToken,
+          shouldCreateUser: true
+        }
+      });
+
+      btn.disabled = false;
+      btn.textContent = 'Enviar código de verificación';
+
+      if (error) {
+        showAlert('Error al enviar el código: ' + error.message);
+        if (window.turnstile && turnstileWidgetId !== null) turnstile.reset(turnstileWidgetId);
+        turnstileToken = '';
+        return;
+      }
+
+      currentEmail = email;
+      document.getElementById('email-form').classList.add('hidden');
+      document.getElementById('otp-form').classList.remove('hidden');
+      showAlert('CÓDIGO ENVIADO: Revisa tu bandeja institucional (o Spam).', 'success');
+    }
+
+    async function verifyOtp(e) {
+      e.preventDefault();
+      hideAlert();
+      const token = document.getElementById('otp-input').value.trim();
+      const btn = document.getElementById('verify-otp-btn');
+      btn.disabled = true;
+      btn.textContent = 'Verificando...';
+
+      const { data, error } = await db.auth.verifyOtp({
+        email: currentEmail,
+        token,
+        type: 'email'
+      });
+
+      btn.disabled = false;
+      btn.textContent = 'Verificar e ingresar a la urna';
+
+      if (error) {
+        showAlert('Código incorrecto o expirado: ' + error.message);
+        return;
+      }
+
+      hideAlert();
+      handleAuthenticated(data.user);
+    }
+
+    function resetAuthForm() {
+      hideAlert();
+      document.getElementById('otp-form').classList.add('hidden');
+      document.getElementById('email-form').classList.remove('hidden');
+      document.getElementById('otp-input').value = '';
+      if (window.turnstile && turnstileWidgetId !== null) turnstile.reset(turnstileWidgetId);
+      turnstileToken = '';
+    }
+
+    async function logout() {
+      await db.auth.signOut();
+      location.reload();
+    }
+
+    function handleAuthenticated(user) {
+      document.getElementById('auth-section').classList.add('hidden');
+      document.getElementById('user-badge').classList.remove('hidden');
+      document.getElementById('user-badge').classList.add('flex');
+      document.getElementById('user-email').textContent = user.email;
+
+      if (isAdminRoute) {
+        document.getElementById('admin-section').classList.remove('hidden');
+        loadAdminMotions();
+      } else {
+        document.getElementById('voting-section').classList.remove('hidden');
+        loadMotions();
+      }
+    }
+
+    // ==================== LÓGICA DE ESTUDIANTES ====================
+    async function loadMotions() {
+      const container = document.getElementById('motions-list');
+      container.innerHTML = '<p class="text-xs font-bold uppercase">Cargando boletas...</p>';
+
+      const { data: motions, error } = await db
+        .from('motions')
+        .select('*')
+        .eq('is_active', true)
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        container.innerHTML = `<p class="text-xs text-red-800 font-bold">Error: ${error.message}</p>`;
+        return;
+      }
+
+      if (!motions || motions.length === 0) {
+        container.innerHTML = '<div class="collage-card p-6 text-center text-xs font-bold uppercase">No hay votaciones abiertas en este momento. Espera indicación de la mesa.</div>';
+        return;
+      }
+
+      const { data: { user } } = await db.auth.getUser();
+      const { data: myReceipts } = await db
+        .from('vote_receipts')
+        .select('motion_id')
+        .eq('user_id', user.id);
+
+      const votedIds = new Set((myReceipts || []).map(r => r.motion_id));
+
+      container.innerHTML = motions.map(m => {
+        const alreadyVoted = votedIds.has(m.id);
+        const options = Array.isArray(m.options) ? m.options : JSON.parse(m.options);
+
+        return `
+          <div class="collage-card p-6 space-y-5">
+            <div>
+              <span class="stamp-badge text-[10px] mb-3 inline-block">★ Urna Abierta</span>
+              <h3 class="title-poster text-2xl sm:text-3xl mt-1">${m.title}</h3>
+              ${m.description ? `<p class="text-xs sm:text-sm text-[#2a2825] mt-2">${m.description}</p>` : ''}
+            </div>
+
+            ${
+              alreadyVoted
+                ? `<div class="p-4 bg-[#e5c639] border-2 border-[#181715] text-[#181715] text-xs font-bold uppercase">
+                     ✓ Voto secreto registrado en esta moción. Tu elección está disociada de tu matrícula.
+                   </div>`
+                : `<div class="space-y-3 pt-2">
+                     ${options.map(opt => `
+                       <button
+                         onclick="castVote('${m.id}', '${opt.replace(/'/g, "\\'")}')"
+                         class="ballot-option w-full text-left px-4 py-3.5 text-sm flex justify-between items-center"
+                       >
+                         <span>${opt}</span>
+                         <span class="text-xs uppercase tracking-wider">[ Votar → ]</span>
+                       </button>
+                     `).join('')}
+                   </div>`
+            }
+          </div>
+        `;
+      }).join('');
+    }
+
+    async function castVote(motionId, optionChoice) {
+      if (!confirm(`¿Confirmas tu voto por "${optionChoice}"? Una vez emitido no se puede cambiar.`)) return;
+
+      const { error } = await db.rpc('cast_secret_vote', {
+        p_motion_id: motionId,
+        p_choice: optionChoice
+      });
+
+      if (error) {
+        showAlert('No se pudo registrar el voto: ' + error.message);
+        return;
+      }
+
+      showAlert('VOTO REGISTRADO: Tu participación quedó asentada de forma anónima.', 'success');
+      loadMotions();
+    }
+
+    // ==================== LÓGICA DE ADMINISTRACIÓN ====================
+    async function createMotion(e) {
+      e.preventDefault();
+      const title = document.getElementById('motion-title').value.trim();
+      const description = document.getElementById('motion-desc').value.trim();
+      const options = document.getElementById('motion-options').value
+        .split(',')
+        .map(s => s.trim())
+        .filter(Boolean);
+
+      const { error } = await db.from('motions').insert({
+        title,
+        description,
+        options,
+        is_active: true
+      });
+
+      if (error) {
+        showAlert('Error al crear moción: ' + error.message);
+        return;
+      }
+
+      document.getElementById('motion-title').value = '';
+      document.getElementById('motion-desc').value = '';
+      showAlert('VOTACIÓN ABIERTA: Ya es visible para el alumnado.', 'success');
+      loadAdminMotions();
+    }
+
+    async function toggleMotion(motionId, newState) {
+      const { error } = await db
+        .from('motions')
+        .update({ is_active: newState })
+        .eq('id', motionId);
+
+      if (error) {
+        showAlert('Error al actualizar estado: ' + error.message);
+        return;
+      }
+      loadAdminMotions();
+    }
+
+    async function loadAdminMotions() {
+      const container = document.getElementById('admin-motions-list');
+      const { data: motions, error } = await db
+        .from('motions')
+        .select('*')
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        container.innerHTML = `<p class="text-xs text-red-800 font-bold">Error: ${error.message}</p>`;
+        return;
+      }
+
+      const { data: votes } = await db.from('ballots').select('motion_id, choice');
+
+      container.innerHTML = (motions || []).map(m => {
+        const motionVotes = (votes || []).filter(v => v.motion_id === m.id);
+        const total = motionVotes.length;
+        const options = Array.isArray(m.options) ? m.options : JSON.parse(m.options);
+
+        const counts = options.map(opt => {
+          const count = motionVotes.filter(v => v.choice === opt).length;
+          const pct = total > 0 ? ((count / total) * 100).toFixed(1) : 0;
+          return { opt, count, pct };
+        });
+
+        return `
+          <div class="collage-card p-6 space-y-4">
+            <div class="flex justify-between items-start gap-4">
+              <div>
+                <span class="text-xs font-bold uppercase ${m.is_active ? 'text-red-800' : 'text-neutral-500'}">
+                  ${m.is_active ? '● EN CURSO' : '■ CERRADA'}
+                </span>
+                <h4 class="title-poster text-2xl mt-1">${m.title}</h4>
+              </div>
+              <button
+                onclick="toggleMotion('${m.id}', ${!m.is_active})"
+                class="text-xs px-3 py-1.5 font-bold uppercase border-2 border-[#181715] ${
+                  m.is_active ? 'bg-[#9e1b1b] text-white' : 'bg-[#e5c639] text-[#181715]'
+                }"
+              >
+                ${m.is_active ? 'Cerrar urna' : 'Reabrir'}
+              </button>
+            </div>
+
+            <div class="space-y-3">
+              ${counts.map(c => `
+                <div>
+                  <div class="flex justify-between text-xs font-bold mb-1">
+                    <span>${c.opt}</span>
+                    <span>${c.count} votos (${c.pct}%)</span>
+                  </div>
+                  <div class="progress-track w-full">
+                    <div class="progress-fill" style="width: ${c.pct}%"></div>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+            <p class="text-xs font-bold uppercase pt-2 border-t-2 border-[#181715]">Total emitido: ${total} votos</p>
+          </div>
+        `;
+      }).join('');
+    }
+  </script>
+</body>
+</html>
